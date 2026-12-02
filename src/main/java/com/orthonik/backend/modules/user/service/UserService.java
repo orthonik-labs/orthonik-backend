@@ -1,0 +1,52 @@
+package com.orthonik.backend.modules.user.service;
+
+import com.orthonik.backend.modules.user.dto.CreateUserCommand;
+import com.orthonik.backend.modules.user.dto.UserResponse;
+import com.orthonik.backend.modules.user.entity.User;
+import com.orthonik.backend.modules.user.exception.EmailAlreadyExistsException;
+import com.orthonik.backend.modules.user.mapper.UserMapper;
+import com.orthonik.backend.modules.user.repository.UserRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Locale;
+
+@Service
+@RequiredArgsConstructor
+public class UserService {
+
+    private final UserRepository userRepository;
+    private final UserMapper userMapper;
+
+    /**
+     * Creates a user. The password must already be hashed by the caller.
+     * New users get role USER and status ACTIVE.
+     */
+    @Transactional
+    public UserResponse createUser(CreateUserCommand command) {
+        String normalizedEmail = normalizeEmail(command.email());
+
+        if (userRepository.existsByEmail(normalizedEmail)) {
+            throw new EmailAlreadyExistsException();
+        }
+
+        User user = User.builder()
+                .email(normalizedEmail)
+                .passwordHash(command.passwordHash())
+                .fullName(command.fullName().trim())
+                .build();
+
+        try {
+            User saved = userRepository.saveAndFlush(user);
+            return userMapper.toResponse(saved);
+        } catch (DataIntegrityViolationException e) {
+            throw new EmailAlreadyExistsException();
+        }
+    }
+
+    private String normalizeEmail(String email) {
+        return email.trim().toLowerCase(Locale.ROOT);
+    }
+}
