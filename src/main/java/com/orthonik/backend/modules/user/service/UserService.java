@@ -55,6 +55,13 @@ public class UserService {
                 .orElseThrow(UserNotFoundException::new);
     }
 
+    @Transactional(readOnly = true)
+    public UserResponse getByEmail(String email) {
+        return userRepository.findByEmail(normalizeEmail(email))
+                .map(userMapper::toResponse)
+                .orElseThrow(UserNotFoundException::new);
+    }
+
     private String normalizeEmail(String email) {
         return email.trim().toLowerCase(Locale.ROOT);
     }
