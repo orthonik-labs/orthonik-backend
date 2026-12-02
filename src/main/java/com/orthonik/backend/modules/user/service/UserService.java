@@ -1,6 +1,7 @@
 package com.orthonik.backend.modules.user.service;
 
 import com.orthonik.backend.modules.user.dto.CreateUserCommand;
+import com.orthonik.backend.modules.user.dto.UserCredentials;
 import com.orthonik.backend.modules.user.dto.UserResponse;
 import com.orthonik.backend.modules.user.entity.User;
 import com.orthonik.backend.modules.user.exception.EmailAlreadyExistsException;
@@ -13,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -60,6 +62,17 @@ public class UserService {
         return userRepository.findByEmail(normalizeEmail(email))
                 .map(userMapper::toResponse)
                 .orElseThrow(UserNotFoundException::new);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<UserCredentials> findCredentialsByEmail(String email) {
+        return userRepository.findByEmail(normalizeEmail(email))
+                .map(user -> new UserCredentials(
+                        user.getId(),
+                        user.getEmail(),
+                        user.getPasswordHash(),
+                        user.getRole(),
+                        user.getStatus()));
     }
 
     private String normalizeEmail(String email) {
