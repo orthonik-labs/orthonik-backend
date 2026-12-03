@@ -9,6 +9,7 @@ import org.springframework.security.core.userdetails.UserDetails;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 public class UserDetailsImpl implements UserDetails {
@@ -22,10 +23,10 @@ public class UserDetailsImpl implements UserDetails {
 
     private UserDetailsImpl(UUID id, String email, String passwordHash, String role,
         boolean enabled, boolean accountNonLocked) {
-        this.id = id;
-        this.email = email;
+        this.id = Objects.requireNonNull(id);
+        this.email = Objects.requireNonNull(email);
         this.passwordHash = passwordHash;
-        this.role = role;
+        this.role = Objects.requireNonNull(role);
         this.enabled = enabled;
         this.accountNonLocked = accountNonLocked;
     }
