@@ -6,26 +6,40 @@ Modular monolith: one Spring Boot app, split into business modules by domain.
 
 ```text
 com.orthonik.backend
-├── common/          shared config, exceptions, error and page responses, small utils
+├── common/
+│   ├── exception/   ApiException (base), GlobalExceptionHandler
+│   └── response/    ApiError (error body); page response later
 ├── modules/
-│   ├── identity/    auth, JWT, refresh tokens
-│   ├── user/        user profile
+│   ├── identity/    auth, JWT, refresh tokens (next)
+│   ├── user/        done: entity, repository, service, dto, mapper, exception
 │   ├── wallet/      wallets and balances
 │   ├── transaction/ top-up, withdraw, transfer, idempotency
 │   ├── ledger/      append-only ledger entries
 │   └── notification/ (later)
-└── infrastructure/  security config, persistence config, external integrations
+└── infrastructure/
+    └── security/    SecurityConfig, RestSecurityErrorHandler (JWT filter later)
 ```
 
-Inside a module, create only what is needed: `controller`, `service`, `repository`, `entity`, `dto`, `mapper`.
+Inside a module, create only what is needed: `controller`, `service`, `repository`, `entity`, `dto`, `mapper`, `exception`.
 
 ## Rules
 
-- A module owns its entities and repositories. Other modules call its service, never its repository or entities.
+- A module owns its entities and repositories. Other modules call its service only, never its `repository` or `entity` packages.
+- Services return DTOs, never entities. Other modules send input as `XxxCommand` records. Example: identity hashes a password and calls `UserService.createUser(CreateUserCommand)`; login calls `UserService.findCredentialsByEmail`, which returns `UserCredentials`.
 - No circular dependencies.
-- `common` stays small. No business logic there.
+- `common` stays small and never imports from `modules`. No business logic there.
 - Do not add modules, layers, or abstractions without a clear need. No microservices.
 - Use application events only where async decoupling really helps (for example webhooks, notifications).
+
+## Errors
+
+- Each module defines its own exceptions in `<module>/exception`, extending `common.exception.ApiException(status, code, message)`.
+- `GlobalExceptionHandler` (one `@RestControllerAdvice`) turns them into the `ApiError` body. Controllers and services never build error responses by hand.
+- Errors rejected by Spring Security's filter chain (401, 403) are written by `RestSecurityErrorHandler`, because they never reach controllers.
+
+## Security
+
+`SecurityConfig` in `infrastructure/security`: stateless (no sessions), CSRF off, BCrypt `PasswordEncoder`. Public: `POST /api/v1/auth/register`, `/login`, `/refresh`, health check, API docs (dev). Everything else needs authentication.
 
 ## Layers
 
