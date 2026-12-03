@@ -6,6 +6,8 @@ import jakarta.validation.constraints.NotBlank;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -60,6 +62,21 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void accessDenied_returns403WithoutLeakingMessage() throws Exception {
+        mockMvc.perform(get("/test/forbidden"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"))
+                .andExpect(jsonPath("$.message").value("You do not have permission to perform this action"));
+    }
+
+    @Test
+    void authenticationException_returns401() throws Exception {
+        mockMvc.perform(get("/test/unauthenticated"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+    }
+
+    @Test
     void unexpectedException_returns500WithoutLeakingDetails() throws Exception {
         mockMvc.perform(get("/test/boom"))
                 .andExpect(status().isInternalServerError())
@@ -76,6 +93,16 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/test/conflict")
         String conflict() {
             throw new EmailAlreadyExistsException();
+        }
+
+        @GetMapping("/test/forbidden")
+        String forbidden() {
+            throw new AccessDeniedException("internal reason");
+        }
+
+        @GetMapping("/test/unauthenticated")
+        String unauthenticated() {
+            throw new BadCredentialsException("internal reason");
         }
 
         @GetMapping("/test/boom")
