@@ -23,7 +23,7 @@ GET  /transactions    GET  /transactions/{id}
 
 ## Request and response
 
-- DTOs only, named `XxxRequest` and `XxxResponse`. Never return entities.
+- DTOs only, named `XxxRequest` and `XxxResponse`. Never return entities. Inputs passed between modules are internal `XxxCommand` records, not HTTP DTOs (for example identity hashes the password, then sends `CreateUserCommand` to user).
 - Success returns the DTO directly, no wrapper.
 - Validate request DTOs with Bean Validation and `@Valid` in the controller.
 - Money amounts are JSON strings (`"100.0000"`) to avoid float loss, with an ISO 4217 `currency` code.
