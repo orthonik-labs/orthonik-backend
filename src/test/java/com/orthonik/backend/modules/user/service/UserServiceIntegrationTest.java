@@ -2,11 +2,13 @@ package com.orthonik.backend.modules.user.service;
 
 import com.orthonik.backend.TestcontainersConfiguration;
 import com.orthonik.backend.modules.user.dto.CreateUserCommand;
+import com.orthonik.backend.modules.user.dto.UserCredentials;
 import com.orthonik.backend.modules.user.dto.UserResponse;
 import com.orthonik.backend.modules.user.entity.User;
 import com.orthonik.backend.modules.user.entity.UserRole;
 import com.orthonik.backend.modules.user.entity.UserStatus;
 import com.orthonik.backend.modules.user.exception.EmailAlreadyExistsException;
+import com.orthonik.backend.modules.user.exception.UserNotFoundException;
 import com.orthonik.backend.modules.user.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,6 +16,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Optional;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -65,6 +70,34 @@ class UserServiceIntegrationTest {
 
         assertThatThrownBy(() -> userRepository.saveAndFlush(newUser("dup@example.com")))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void getByEmail_ignoresCaseAndSurroundingSpaces() {
+        UserResponse created = userService.createUser(
+                new CreateUserCommand("ali@example.com", "hashed-pw", "Ali Khan"));
+
+        UserResponse found = userService.getByEmail("  ALI@Example.com ");
+
+        assertThat(found.id()).isEqualTo(created.id());
+    }
+
+    @Test
+    void getById_unknownId_throwsUserNotFound() {
+        assertThatThrownBy(() -> userService.getById(UUID.randomUUID()))
+                .isInstanceOf(UserNotFoundException.class);
+    }
+
+    @Test
+    void findCredentialsByEmail_returnsStoredHash() {
+        UserResponse created = userService.createUser(
+                new CreateUserCommand("ali@example.com", "hashed-pw", "Ali Khan"));
+
+        Optional<UserCredentials> credentials = userService.findCredentialsByEmail("Ali@Example.com");
+
+        assertThat(credentials).isPresent();
+        assertThat(credentials.get().id()).isEqualTo(created.id());
+        assertThat(credentials.get().passwordHash()).isEqualTo("hashed-pw");
     }
 
     private User newUser(String email) {
