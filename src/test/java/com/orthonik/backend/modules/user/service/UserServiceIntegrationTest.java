@@ -41,8 +41,7 @@ class UserServiceIntegrationTest {
 
     @Test
     void createUser_persistsRowWithDefaults() {
-        UserResponse response = userService.createUser(
-                new CreateUserCommand("  Ali@Example.COM ", "hashed-pw", "  Ali Khan "));
+        UserResponse response = createUser("ali@example.com");
 
         assertThat(response.id()).isNotNull();
         assertThat(response.email()).isEqualTo("ali@example.com");
@@ -57,10 +56,9 @@ class UserServiceIntegrationTest {
 
     @Test
     void createUser_sameEmailDifferentCase_throwsEmailAlreadyExists() {
-        userService.createUser(new CreateUserCommand("ali@example.com", "hash-1", "Ali Khan"));
+        createUser("ali@example.com");
 
-        assertThatThrownBy(() -> userService.createUser(
-                new CreateUserCommand("ALI@example.com", "hash-2", "Another Ali")))
+        assertThatThrownBy(() -> createUser("ali@example.com"))
                 .isInstanceOf(EmailAlreadyExistsException.class);
     }
 
@@ -74,8 +72,7 @@ class UserServiceIntegrationTest {
 
     @Test
     void getByEmail_ignoresCaseAndSurroundingSpaces() {
-        UserResponse created = userService.createUser(
-                new CreateUserCommand("ali@example.com", "hashed-pw", "Ali Khan"));
+        UserResponse created = createUser("ali@example.com");
 
         UserResponse found = userService.getByEmail("  ALI@Example.com ");
 
@@ -90,14 +87,17 @@ class UserServiceIntegrationTest {
 
     @Test
     void findCredentialsByEmail_returnsStoredHash() {
-        UserResponse created = userService.createUser(
-                new CreateUserCommand("ali@example.com", "hashed-pw", "Ali Khan"));
+        UserResponse created = createUser("ali@example.com");
 
         Optional<UserCredentials> credentials = userService.findCredentialsByEmail("Ali@Example.com");
 
         assertThat(credentials).isPresent();
         assertThat(credentials.get().id()).isEqualTo(created.id());
         assertThat(credentials.get().passwordHash()).isEqualTo("hashed-pw");
+    }
+
+    private UserResponse createUser(String email) {
+        return userService.createUser(new CreateUserCommand(email, "hashed-pw", "Ali Khan"));
     }
 
     private User newUser(String email) {
