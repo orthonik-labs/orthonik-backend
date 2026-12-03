@@ -31,7 +31,7 @@ GET  /transactions    GET  /transactions/{id}
 
 ## Errors
 
-One shape for every error:
+One shape for every error (`ApiError` in `common/response`):
 
 ```json
 {
@@ -44,7 +44,14 @@ One shape for every error:
 }
 ```
 
-`code` is a stable uppercase string clients can rely on. `details` is only used for validation errors. Handled in one global `@RestControllerAdvice`.
+`code` is a stable uppercase string clients can rely on. `details` is only present for validation errors.
+
+How errors are produced:
+
+- Business errors: throw a module exception that extends `ApiException` with a status and code (for example `EmailAlreadyExistsException`: 409 `EMAIL_ALREADY_EXISTS`). `GlobalExceptionHandler` converts it. No `try/catch` in controllers.
+- Existing codes: `VALIDATION_FAILED` (400), `MALFORMED_REQUEST` (400), `UNAUTHORIZED` (401), `FORBIDDEN` (403), `USER_NOT_FOUND` (404), `EMAIL_ALREADY_EXISTS` (409), `INTERNAL_ERROR` (500). Spring's own errors (unknown URL, wrong method, missing header) keep their status and use the status name as code (`NOT_FOUND`, `METHOD_NOT_ALLOWED`).
+- Unexpected exceptions return a generic `INTERNAL_ERROR` message. The real error is only logged.
+- 401 and 403 produced by Spring Security's filter chain are written by `RestSecurityErrorHandler` in the same shape.
 
 ## Pagination
 
@@ -56,5 +63,5 @@ List endpoints take `page` (from 0), `size` (default 20, max 100), and `sort` (d
 
 ## Auth and idempotency
 
-- Protected endpoints need `Authorization: Bearer <access token>`. Public: `/auth/**`, health check, Swagger in dev only.
+- Public (no token): `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `/actuator/health`, and API docs in dev. Every other endpoint needs `Authorization: Bearer <access token>`.
 - `POST /top-ups`, `/withdrawals`, `/transfers` require an `Idempotency-Key` header. Missing: `400`. Same key and same body: return the stored response. Same key with a different body: `409`.

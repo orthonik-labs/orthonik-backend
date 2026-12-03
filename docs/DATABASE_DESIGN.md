@@ -16,7 +16,7 @@ PostgreSQL, Hibernate with `ddl-auto: validate`, Flyway owns the schema (`src/ma
 - Ids: UUID for API-exposed entities, BIGINT identity for internal high-volume tables. Use `gen_random_uuid()`.
 - Timestamps: `TIMESTAMPTZ`.
 - Status, role, type, direction: `VARCHAR` + named `CHECK`, never native PostgreSQL enums. In Java use enums with `@Enumerated(EnumType.STRING)`.
-- Name every constraint: `pk_<table>`, `fk_<table>_<referenced_table>`, `uk_<table>_<column>`, `chk_<table>_<description>`. Indexes: `idx_<table>_<column>`. Tables and columns: plural `snake_case`.
+- Name every constraint: `pk_<table>`, `fk_<table>_<referenced_table>`, `uk_<table>_<column>`, `chk_<table>_<description>`. Indexes: `idx_<table>_<column>`. Tables and columns: plural `snake_case`. The current V1 migration predates this rule (unnamed constraints); apply it to everything new.
 - Add an index only for a real query pattern. Skip it if a unique constraint or composite index already covers it.
 - No cascading deletes on financial records.
 
