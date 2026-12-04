@@ -1,5 +1,6 @@
-package com.orthonik.backend.infrastructure.security;
+package com.orthonik.backend.common.config;
 
+import com.orthonik.backend.infrastructure.security.RestSecurityErrorHandler;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
