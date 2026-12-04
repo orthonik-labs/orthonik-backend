@@ -6,7 +6,6 @@ import jakarta.validation.constraints.Pattern;
 
 public record CreateWalletRequest(
         @NotNull
-        @Pattern(regexp = "[A-Z]{3}", message = "must be a 3-letter uppercase currency code")
         WalletCurrency currency
 ) {
 }

@@ -5,6 +5,6 @@ public enum WalletCurrency {
     USD;
 
     public static boolean isSupported(WalletCurrency currency) {
-        return currency != null && currency == BDT;
+        return currency != null && (currency == BDT || currency == USD);
     }
 }
