@@ -29,7 +29,8 @@ public class SecurityConfig {
     private static final String[] PUBLIC_AUTH_PATHS = {
             "/api/v1/auth/register",
             "/api/v1/auth/login",
-            "/api/v1/auth/refresh"
+            "/api/v1/auth/refresh",
+            "/api/v1/auth/logout"
     };
 
     private final RestSecurityErrorHandler errorHandler;
@@ -63,7 +64,8 @@ public class SecurityConfig {
                         .authenticationEntryPoint(errorHandler)
                         .accessDeniedHandler(errorHandler))
                 .authorizeHttpRequests(auth -> auth
-                        // public: only the auth endpoints that must work without a token, POST only
+                        // public: only the auth endpoints that must work without an access token, POST only
+                        // (refresh and logout are authenticated by the refresh token cookie instead)
                         .requestMatchers(HttpMethod.POST, PUBLIC_AUTH_PATHS).permitAll()
                         .requestMatchers("/actuator/health/**").permitAll()
                         // API docs: public for development. Disable or protect before production.

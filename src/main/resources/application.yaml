@@ -23,3 +23,8 @@ app:
       secret: ${JWT_SECRET}
       access-token-ttl: 15m
       issuer: orthonik
+
+    refresh-token:
+      secret: ${REFRESH_SECRET}
+      refresh-token-ttl: 7d
+      issuer: orthonik
