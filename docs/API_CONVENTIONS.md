@@ -8,10 +8,10 @@ REST over JSON. Base path `/api/v1`. Breaking changes go to `/api/v2`.
 - `GET` read, `POST` create or action, `PATCH` partial update, `DELETE` remove.
 - Ids in URLs are UUIDs. Never expose internal BIGINT ids (ledger entries, idempotency keys).
 
-Planned MVP endpoints:
+MVP endpoints (auth and wallets are built; the rest are planned):
 
 ```text
-POST /auth/register   POST /auth/login   POST /auth/refresh
+POST /auth/register   POST /auth/login   POST /auth/refresh   POST /auth/logout
 POST /wallets         GET  /wallets      GET  /wallets/{id}
 POST /top-ups         POST /withdrawals  POST /transfers
 GET  /transactions    GET  /transactions/{id}
@@ -49,9 +49,18 @@ One shape for every error (`ApiError` in `common/response`):
 How errors are produced:
 
 - Business errors: throw a module exception that extends `ApiException` with a status and code (for example `EmailAlreadyExistsException`: 409 `EMAIL_ALREADY_EXISTS`). `GlobalExceptionHandler` converts it. No `try/catch` in controllers.
-- Existing codes: `VALIDATION_FAILED` (400), `MALFORMED_REQUEST` (400), `UNAUTHORIZED` (401), `FORBIDDEN` (403), `USER_NOT_FOUND` (404), `EMAIL_ALREADY_EXISTS` (409), `INTERNAL_ERROR` (500). Spring's own errors (unknown URL, wrong method, missing header) keep their status and use the status name as code (`NOT_FOUND`, `METHOD_NOT_ALLOWED`).
+- Existing codes: `VALIDATION_FAILED` (400), `MALFORMED_REQUEST` (400), `UNAUTHORIZED` (401), `FORBIDDEN` (403), `USER_NOT_FOUND` (404), `WALLET_NOT_FOUND` (404), `EMAIL_ALREADY_EXISTS` (409), `WALLET_ALREADY_EXISTS` (409), `INTERNAL_ERROR` (500). Spring's own errors (unknown URL, wrong method, missing header) keep their status and use the status name as code (`NOT_FOUND`, `METHOD_NOT_ALLOWED`).
 - Unexpected exceptions return a generic `INTERNAL_ERROR` message. The real error is only logged.
 - 401 and 403 produced by Spring Security's filter chain are written by `RestSecurityErrorHandler` in the same shape.
+
+An unknown enum value in a request body (for example currency `EUR`) is 400 `MALFORMED_REQUEST`.
+
+## Wallets
+
+- `POST /wallets` with `{ "currency": "BDT" }`: 201 with `Location`. Duplicate currency: 409.
+- `GET /wallets`: own wallets, paginated; sort by `createdAt` or `currency`.
+- `GET /wallets/{id}`: 404 if missing or owned by someone else.
+- Response: `id`, `currency`, `balance` (string), `status`, `createdAt`, `updatedAt`.
 
 ## Pagination
 
@@ -63,5 +72,5 @@ List endpoints take `page` (from 0), `size` (default 20, max 100), and `sort` (d
 
 ## Auth and idempotency
 
-- Public (no token): `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `/actuator/health`, and API docs in dev. Every other endpoint needs `Authorization: Bearer <access token>`.
+- Public (no token): `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout` (refresh and logout use the refresh token cookie), `/actuator/health`, and API docs in dev. Every other endpoint needs `Authorization: Bearer <access token>`.
 - `POST /top-ups`, `/withdrawals`, `/transfers` require an `Idempotency-Key` header. Missing: `400`. Same key and same body: return the stored response. Same key with a different body: `409`.

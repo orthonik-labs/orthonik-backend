@@ -9,6 +9,13 @@ PostgreSQL, Hibernate with `ddl-auto: validate`, Flyway owns the schema (`src/ma
 - `transactions`: id (UUID), type, status, amount, currency, reference (unique), description, timestamps
 - `ledger_entries`: id (BIGINT identity), transaction_id, wallet_id, direction (DEBIT/CREDIT), amount, balance_after, created_at
 - `idempotency_keys`: id (BIGINT identity), idempotency_key, user_id, request_hash, response_status, response_body (JSONB), status, created_at. Unique (user_id, idempotency_key)
+- `refresh_tokens` (V2): id (BIGINT identity), user_id, family_id, token_hash (SHA-256, unique), status (ACTIVE/ROTATED/REVOKED), issued_at, expires_at, session_expires_at. One ACTIVE token per family (partial unique index)
+
+## Applied migrations
+
+- `V1`: users, wallets, transactions, ledger_entries, idempotency_keys. The wallet unique constraint is named `uq_wallet_user_currency` and code depends on that name.
+- `V2`: refresh_tokens.
+- `V3` (TO CONFIRM): `chk_wallets_currency`, `chk_transactions_currency` limit currency to `BDT`, `USD`. Adding a currency needs a new migration and a new enum value.
 
 ## Rules
 

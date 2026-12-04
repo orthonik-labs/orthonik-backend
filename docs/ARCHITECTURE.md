@@ -7,17 +7,18 @@ Modular monolith: one Spring Boot app, split into business modules by domain.
 ```text
 com.orthonik.backend
 ├── common/
+│   ├── config/      SecurityConfig
 │   ├── exception/   ApiException (base), GlobalExceptionHandler
-│   └── response/    ApiError (error body); page response later
+│   └── response/    ApiError (error body), PageResponse
 ├── modules/
-│   ├── identity/    auth, JWT, refresh tokens (next)
+│   ├── identity/    auth, JWT, refresh tokens; security/ holds UserDetailsImpl, JwtService, JwtPrincipalConverter
 │   ├── user/        done: entity, repository, service, dto, mapper, exception
-│   ├── wallet/      wallets and balances
+│   ├── wallet/      done: create, list, get; balance changes not built
 │   ├── transaction/ top-up, withdraw, transfer, idempotency
 │   ├── ledger/      append-only ledger entries
 │   └── notification/ (later)
 └── infrastructure/
-    └── security/    SecurityConfig, RestSecurityErrorHandler (JWT filter later)
+    └── security/    RestSecurityErrorHandler (TO CONFIRM location)
 ```
 
 Inside a module, create only what is needed: `controller`, `service`, `repository`, `entity`, `dto`, `mapper`, `exception`.
@@ -27,7 +28,9 @@ Inside a module, create only what is needed: `controller`, `service`, `repositor
 - A module owns its entities and repositories. Other modules call its service only, never its `repository` or `entity` packages.
 - Services return DTOs, never entities. Other modules send input as `XxxCommand` records. Example: identity hashes a password and calls `UserService.createUser(CreateUserCommand)`; login calls `UserService.findCredentialsByEmail`, which returns `UserCredentials`.
 - No circular dependencies.
-- `common` stays small and never imports from `modules`. No business logic there.
+- Controllers in any module may use `identity.security.UserDetailsImpl`; `identity` must not depend on those modules.
+- Enums that other modules need must not force an import of an `entity` package. Known violation: `identity` imports `user.entity.UserStatus`.
+- `common` stays small and never imports from `modules`. No business logic there. `SecurityConfig` gets the JWT converter through Spring's `Converter` interface, never by importing `identity`.
 - Do not add modules, layers, or abstractions without a clear need. No microservices.
 - Use application events only where async decoupling really helps (for example webhooks, notifications).
 
@@ -39,7 +42,9 @@ Inside a module, create only what is needed: `controller`, `service`, `repositor
 
 ## Security
 
-`SecurityConfig` in `infrastructure/security`: stateless (no sessions), CSRF off, BCrypt `PasswordEncoder`. Public: `POST /api/v1/auth/register`, `/login`, `/refresh`, health check, API docs (dev). Everything else needs authentication.
+`SecurityConfig` in `common/config`: stateless (no sessions), CSRF off, BCrypt `PasswordEncoder`. Public: `POST /api/v1/auth/register`, `/login`, `/refresh`, `/logout`, health check, API docs (dev). Everything else needs authentication.
+
+JWT is verified by the OAuth2 resource server; `JwtPrincipalConverter` builds the principal. The bearer token is ignored on the public auth paths.
 
 ## Layers
 
