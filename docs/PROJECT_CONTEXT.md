@@ -18,9 +18,67 @@ Base package: `com.orthonik.backend`. Planned later: Redis, RabbitMQ, Docker dep
 
 ## Current status (update after each work session)
 
-- Done: project setup; Flyway V1 with the 5 core tables; `user` module (`User` entity, `UserRepository`, `UserService`: `createUser`, `getById`, `getByEmail`, `findCredentialsByEmail`); global exception handling; `SecurityConfig` (stateless, BCrypt `PasswordEncoder`, JSON 401/403); Testcontainers integration test setup.
-- Next: `identity` module: register, then login (JWT) and refresh tokens (needs a `V2` migration for `refresh_tokens`).
-- Not built: JWT filter (so every non-public endpoint returns 401 for now), wallet/transfer APIs, ledger logic, idempotency handling.
+- Done: project setup; Flyway V1 (5 core tables) and V2 (`refresh_tokens`); `user` module; global exception handling; Testcontainers setup.
+- Done: `identity` JWT authentication (access token, principal converter, security wiring). Auth endpoints: register, login, refresh, logout.
+- TO CONFIRM: whether SRS 3.1 (FR-1 to FR-4) is fully finished and tested.
+- Done: `wallet` module (SRS 3.2): create, list, get by id. Currencies are an enum (`BDT`, `USD`). Tests pass.
+- TO CONFIRM: that `V3` (currency `CHECK` constraints) was added, and the package of the `Currency` and `WalletStatus` enums.
+- Next: SRS 3.3 money movement together with 3.4 idempotency. Suggested slices: idempotency, ledger and top-up, withdrawal, transfer, limits.
+- Not built: top-up, withdraw, transfer, ledger logic, idempotency handling, limits, transaction history.
+- Open question: limit amounts for `BDT` and `USD`, and whether the daily limit is per type or combined.
+- Deferred: wallet freeze/close endpoints (admin work). "Frozen wallets cannot send" must be enforced in money movement.
+
+## Shared code reference
+
+### Current user (controllers)
+
+```java
+@GetMapping("/{id}")
+public WalletResponse getById(@PathVariable UUID id,
+                              @AuthenticationPrincipal UserDetailsImpl principal) {
+    return walletService.getById(id, principal.getId());
+}
+```
+
+- `UserDetailsImpl` is in `modules.identity.security`. `getId()` returns `UUID`, `getRole()` returns `String` (no `ROLE_` prefix), `getUsername()` returns the email. Authority is `ROLE_<role>`.
+- Pass only the `UUID` to services. Take the user id from the token, never from the request. Query owned resources by both ids (`findByIdAndUserId`).
+- `JwtPrincipalConverter` builds the principal from the claims `sub`, `email`, `role` with no database lookup, so `getPassword()` is null.
+- So a user who is frozen or closed keeps access until the access token expires. Money-moving services must check current status.
+- `JwtService`: `generateAccessToken(UserDetailsImpl)`, `accessTokenTtl()`. HS256. Also present: `JwtConfig`, `JwtProperties`.
+- `UserDetailsImpl.fromClaims(UUID id, String email, String role)` is public (used in tests).
+
+### Errors
+
+```java
+public class WalletNotFoundException extends ApiException {
+    public WalletNotFoundException() {
+        super(HttpStatus.NOT_FOUND, "WALLET_NOT_FOUND", "Wallet not found");
+    }
+}
+```
+
+- `common.exception.ApiException(HttpStatus status, String code, String message)` is abstract, with `getStatus()` and `getCode()`.
+- `common.exception.GlobalExceptionHandler` builds `common.response.ApiError`. Shape and codes: `API_CONVENTIONS.md`.
+- For 422 use `HttpStatus.UNPROCESSABLE_CONTENT`.
+
+### Pagination
+
+`common.response.PageResponse<T>(content, page, size, totalElements, totalPages)`, built with `PageResponse.from(Page<T>)`. The service caps size at 100, allows only listed sort fields and defaults to `createdAt` descending (see `WalletService`).
+
+### Users
+
+- `User` (`modules.user.entity`): `id` UUID, `email`, `passwordHash`, `fullName`, `role` (`UserRole`: USER, MERCHANT, ADMIN), `status` (`UserStatus`: ACTIVE, FROZEN, CLOSED), `createdAt`, `updatedAt` (`Instant`).
+- `UserService`: `createUser(CreateUserCommand)`, `getById`, `getByEmail`, `findCredentialsByEmail` (returns `UserCredentials`: id, email, passwordHash, role, status). TO CONFIRM: exact signatures.
+
+### Wallets
+
+- `Wallet`: `userId` is a plain `UUID` (no `@ManyToOne`), `balance` `BigDecimal`, `@Version`, created with `Wallet.open(userId, currency)`.
+- `WalletService`: `create(CreateWalletCommand)`, `list(UUID userId, Pageable)`, `getById(UUID walletId, UUID userId)`.
+- No debit, credit or locking methods yet.
+
+### Entity pattern
+
+Lombok `@Getter` (no `@Data`), `equals` on id only, `@CreationTimestamp` / `@UpdateTimestamp` with `Instant`, `@Enumerated(EnumType.STRING)`. A `CHAR(n)` column needs `@JdbcTypeCode(SqlTypes.CHAR)`.
 
 ## MVP scope
 
@@ -40,6 +98,10 @@ Later: merchants and webhooks, fraud rules, admin tools, settlement, notificatio
 
 - Unit tests: JUnit 5, Mockito (`@ExtendWith(MockitoExtension.class)`), AssertJ. Controller advice and security handlers: MockMvc.
 - Integration tests: `@SpringBootTest` + `@Import(TestcontainersConfiguration.class)` + `@Transactional`. They run against a real PostgreSQL in Docker with the real Flyway schema.
+- `TestcontainersConfiguration` is in `com.orthonik.backend` (`postgres:18`, `@ServiceConnection`).
+- API tests build MockMvc with `MockMvcBuilders.webAppContextSetup(context).addFilters(context.getBean("springSecurityFilterChain", Filter.class))`.
+- Authenticate with `"Bearer " + jwtService.generateAccessToken(UserDetailsImpl.fromClaims(id, email, "USER"))`; seed rows with `JdbcTemplate`. Example: `WalletApiIntegrationTest`.
+- Concurrency tests are not `@Transactional` and clean up their own rows. Example: `WalletCreationConcurrencyTest`.
 - `src/test/resources/application.yml` replaces the main one during tests, so tests do not need `.env`.
 - Concurrency tests are required for transfers.
 - Use literal values in tests; extract a private helper only for repeated setup noise.
