@@ -21,6 +21,7 @@ class RestSecurityErrorHandlerTest {
         handler.commence(request, response, new BadCredentialsException("internal reason"));
 
         assertThat(response.getStatus()).isEqualTo(401);
+        assertThat(response.getHeader("WWW-Authenticate")).isEqualTo("Bearer");
         assertThat(response.getContentType()).startsWith("application/json");
         assertThat(response.getContentAsString())
                 .contains("\"code\":\"UNAUTHORIZED\"")

@@ -1,10 +1,20 @@
 # Test config: independent of .env. The datasource comes from Testcontainers.
 spring:
+
   application:
     name: orthonik-backend
+
   jpa:
     hibernate:
       ddl-auto: validate
     open-in-view: false
+
   flyway:
     enabled: true
+
+app:
+  security:
+    jwt:
+      secret: 0SdemoX349NhzQ25dodemo9uoYR9UD1UwtDehSPdemo=
+      access-token-ttl: 15m
+      issuer: https://api.orthonik.com/
