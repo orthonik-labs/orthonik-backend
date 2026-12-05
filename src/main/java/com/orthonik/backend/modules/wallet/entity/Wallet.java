@@ -77,6 +77,15 @@ public class Wallet {
         return wallet;
     }
 
+    public void credit(BigDecimal amount) {
+        balance = balance.add(amount);
+    }
+
+    /** The caller checks funds first. The database blocks a negative user balance. */
+    public void debit(BigDecimal amount) {
+        balance = balance.subtract(amount);
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
