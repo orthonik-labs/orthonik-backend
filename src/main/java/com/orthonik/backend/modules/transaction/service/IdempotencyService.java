@@ -1,9 +1,7 @@
 package com.orthonik.backend.modules.transaction.service;
 
-import com.orthonik.backend.modules.transaction.dto.CreateMovementCommand;
 import com.orthonik.backend.modules.transaction.dto.TransactionResponse;
 import com.orthonik.backend.modules.transaction.entity.IdempotencyKey;
-import com.orthonik.backend.modules.transaction.entity.TransactionType;
 import com.orthonik.backend.modules.transaction.exception.IdempotencyKeyReusedException;
 import com.orthonik.backend.modules.transaction.exception.InvalidIdempotencyKeyException;
 import com.orthonik.backend.modules.transaction.exception.RequestInProgressException;
@@ -20,6 +18,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Optional;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -35,16 +34,15 @@ public class IdempotencyService {
      * request already succeeded, or empty if the caller must execute it.
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    public Optional<TransactionResponse> claim(TransactionType type, CreateMovementCommand command) {
-        String key = command.idempotencyKey();
+    public Optional<TransactionResponse> claim(UUID userId, String key, String payload) {
         if (key.isBlank() || key.length() > MAX_KEY_LENGTH) {
             throw new InvalidIdempotencyKeyException();
         }
-        if (!idempotencyKeyRepository.tryLock(command.userId() + ":" + key)) {
+        if (!idempotencyKeyRepository.tryLock(userId + ":" + key)) {
             throw new RequestInProgressException();
         }
-        String requestHash = hash(type, command);
-        return idempotencyKeyRepository.findByUserIdAndIdempotencyKey(command.userId(), key)
+        String requestHash = hash(payload);
+        return idempotencyKeyRepository.findByUserIdAndIdempotencyKey(userId, key)
                 .map(stored -> {
                     if (!stored.getRequestHash().equals(requestHash)) {
                         throw new IdempotencyKeyReusedException();
@@ -54,20 +52,16 @@ public class IdempotencyService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void store(TransactionType type, CreateMovementCommand command, TransactionResponse response) {
+    public void store(UUID userId, String key, String payload, TransactionResponse response) {
         idempotencyKeyRepository.save(IdempotencyKey.completed(
-                command.userId(),
-                command.idempotencyKey(),
-                hash(type, command),
+                userId,
+                key,
+                hash(payload),
                 HttpStatus.CREATED.value(),
                 jsonMapper.writeValueAsString(response)));
     }
 
-    // The type is part of the hash, so a top-up key cannot be reused for a withdrawal.
-    // "100" and "100.00" give the same hash.
-    private String hash(TransactionType type, CreateMovementCommand command) {
-        String payload = type + "|" + command.walletId() + "|"
-                + command.amount().stripTrailingZeros().toPlainString();
+    private String hash(String payload) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             return HexFormat.of().formatHex(digest.digest(payload.getBytes(StandardCharsets.UTF_8)));
