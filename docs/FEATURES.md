@@ -193,8 +193,8 @@ Read: queries always filter by the user id. Lists default to newest first, size 
 | Two simultaneous requests could create duplicate wallets | Database unique constraint, translated to a 409 | A "check, then insert" in code has a race condition |
 | One user reading another's wallet | Lookup by wallet id and user id; 404 for both missing and foreign | Authorizes per resource and does not reveal that the wallet exists |
 | Precision loss with money | `NUMERIC(19,4)`, `BigDecimal`, JSON strings | Floating point cannot hold decimal amounts exactly |
-| Negative balances | Database `CHECK (balance >= 0)` | Holds even if application code has a bug |
-| Invalid currencies | Java enum, plus a database `CHECK` in `V3` (TO CONFIRM) | Rejected at the API and in the database |
+| Negative balances | Database `CHECK` on the balance (since `V4`, applies to user wallets only) | Holds even if application code has a bug |
+| Invalid currencies | Java enum, plus a database `CHECK` in `V3` | Rejected at the API and in the database |
 | Coupling between modules | `userId` stored as a UUID, DTOs and commands at the boundary | Wallet does not depend on the `User` entity |
 | Unbounded or unsafe list queries | Page size cap and sort field allow-list | Limits load and avoids errors from unknown fields |
 
@@ -209,9 +209,8 @@ Create, get and get by id were also checked by hand in Postman.
 
 ### Not done yet
 
-- No balance changes: top-up, withdraw and transfer are SRS 3.3.
-- `@Version` (optimistic locking) is mapped but not yet exercised by any update.
-- Frozen and closed statuses exist, but nothing sets or enforces them.
+- No endpoint or admin action sets a wallet to frozen or closed. The statuses are enforced during money movement (section 4).
+- Balance changes happen only through money movement (section 4).
 
 ### CV bullet candidates
 
@@ -219,7 +218,200 @@ Create, get and get by id were also checked by hand in Postman.
 - Prevented duplicate wallets under concurrent requests using a database unique constraint, verified by a concurrency test.
 - Wrote integration tests against real PostgreSQL with Testcontainers, covering authorization, validation and race conditions.
 
-Do not claim money transfers, double-entry ledger, idempotency or locking until those features are built and tested.
+## 4. Money movement and double-entry ledger (SRS 3.3, FR-8 to FR-11)
+
+Completed December 2026. Modules: `modules/transaction`, `modules/ledger`, `modules/wallet`. Database: `V4` (system wallets) and `V5` (`transactions.initiated_by`).
+
+### What it does
+
+A signed-in user can top up a wallet from a simulated source, withdraw to a simulated bank account, and transfer to another user's wallet of the same currency. Every movement creates one transaction and a balanced pair of ledger entries.
+
+| Endpoint | Success | Errors |
+|---|---|---|
+| `POST /api/v1/top-ups` | 201 with `Location` | 400, 401, 403 `USER_NOT_ACTIVE`, 404 `WALLET_NOT_FOUND`, 409, 422 `WALLET_NOT_ACTIVE` |
+| `POST /api/v1/withdrawals` | 201 with `Location` | as top-up, plus 422 `INSUFFICIENT_FUNDS` |
+| `POST /api/v1/transfers` | 201 with `Location` | as withdrawal, plus 422 `CURRENCY_MISMATCH`, `SAME_WALLET_TRANSFER`, `RECIPIENT_NOT_ACTIVE` |
+
+All three require an `Idempotency-Key` (section 5) and are subject to limits (section 6). The 409 codes are in section 5, plus `RESOURCE_BUSY` for a lock timeout or deadlock.
+
+Status rules:
+
+| | Can receive | Can send |
+|---|---|---|
+| Frozen wallet | Yes | No |
+| Closed wallet | No | No |
+| Frozen or closed user | No | No |
+
+### How it works
+
+Each request runs in one database transaction:
+1. The idempotency key is claimed. A stored response is returned at once.
+2. The user's current status is read from the database, not from the token.
+3. The wallets are resolved. Top-up and withdrawal use the user's wallet and the system wallet of that currency; a transfer uses the source and destination wallets.
+4. Both wallet rows are locked in id order.
+5. Wallet status and balance are checked, and both balances are updated. For a transfer, the recipient's user status is checked next.
+6. Limits are checked.
+7. The transaction is saved as `COMPLETED`, with who started it, followed by one `DEBIT` and one `CREDIT` ledger entry with the balance after each.
+8. For top-up and withdrawal, the mock payment adapter is called.
+9. The response is stored under the idempotency key.
+
+Any failure rolls back everything, so a rejected request leaves no transaction, no ledger entry and no idempotency record.
+
+### Engineering decisions
+
+| Problem | Solution | Why |
+|---|---|---|
+| A top-up or withdrawal has only one user wallet, but double-entry needs two sides | One system wallet per currency, with no owner and allowed to go negative | Debits always equal credits, and the outside world is visible in the ledger |
+| System wallets weakening the safety rules | Database checks: only system wallets have no owner or may be negative; at most one per currency | User wallets still cannot go below zero even with a code bug |
+| Two requests spending the same money | `SELECT ... FOR UPDATE` style pessimistic lock, with the balance checked after the lock | A check before locking can pass twice |
+| Deadlock between A→B and B→A | One method locks wallets, always in the same id order (Java `UUID` order) | No cycle of waiting is possible between wallet locks. All code must use this method, because PostgreSQL orders UUIDs differently |
+| Stale wallet data read before the lock | Only single columns are read before locking, never the entity | An already loaded entity would not be refreshed by the locking query |
+| Requests waiting forever on a lock | `lock_timeout` of 3 seconds, mapped to 409 `RESOURCE_BUSY` | The client gets a clear answer and can retry with the same key |
+| Editing financial history | Ledger entries are append-only (database trigger and `@Immutable` entity) | Mistakes must be fixed with new entries |
+| Transferring to a system wallet | The destination must be a user wallet; otherwise 404 | System wallets are internal |
+| Simulated external parties | `PaymentSource` and `BankPayout` interfaces with mock implementations | Real providers can be added behind the same boundary, with changes to the flow (see "Not done yet") |
+| Coupling between modules | Transaction calls the wallet, ledger and user services with commands and DTOs | No module uses another module's repository or entity |
+
+### Testing
+
+All pass.
+
+- `WalletMovementServiceTest` (13 unit tests): status rules, funds, ownership, currency mismatch, same wallet, lock order.
+- `MoneyMovementApiIntegrationTest` (17 tests, shared with sections 5 and 6): all three movements, rollback on rejection, error codes, ownership, authentication, validation.
+- `MoneyMovementConcurrencyTest` (5 tests, shared with sections 5 and 6): parallel withdrawals cannot overspend, opposite-direction transfers do not deadlock, a held lock gives 409 and the retry succeeds.
+- Integration and concurrency tests check that transactions are balanced and wallet balances match the ledger.
+- Checked by hand: transfer, repeated key, currency mismatch and lock timeout.
+
+### Not done yet
+
+- No transaction history or statement export (SRS 3.5). The `Location` header points to `GET /transactions/{id}`, which does not exist yet.
+- External providers are mocks called inside the database transaction. Real ones need a pending state and compensation, because a rollback cannot undo an external payment.
+- Every top-up and withdrawal in one currency waits on the same system wallet row. Higher volume needs a different design.
+- No reversals, refunds or fees.
+- Balanced entries are guaranteed by application code and tests, not by a database constraint.
+- No scheduled reconciliation between balances and the ledger.
+- Rejected attempts are not recorded.
+- The recipient is identified by wallet id only.
+
+### CV bullet candidates
+
+- Built top-up, withdrawal and peer-to-peer transfer on a double-entry ledger with append-only entries, using Spring Boot and PostgreSQL.
+- Prevented overspending and deadlocks with pessimistic row locks taken in a fixed order and a lock timeout, verified by multi-threaded tests against real PostgreSQL.
+- Wrote tests that check every transaction is balanced and every wallet balance matches the ledger.
+
+Do not claim: real bank or payment gateway integration, saga or outbox patterns, reversals, or load or performance testing.
+
+## 5. Idempotency (SRS 3.4, FR-13 to FR-16)
+
+Completed December 2026. Module: `modules/transaction`. Database: `idempotency_keys` table from `V1`.
+
+### What it does
+
+Every money-moving request carries an `Idempotency-Key`, so a retry cannot move money twice.
+
+| Case | Result |
+|---|---|
+| Header missing | 400 |
+| Key blank or over 100 characters | 400 `INVALID_IDEMPOTENCY_KEY` |
+| Same key, same request, already succeeded | The stored original response |
+| Same key, different request | 409 `IDEMPOTENCY_KEY_REUSED` |
+| Same key, first request still running | 409 `REQUEST_IN_PROGRESS` |
+
+### How it works
+
+1. A non-blocking PostgreSQL advisory lock is taken for the user and key. It is released on commit or rollback.
+2. The request is hashed with SHA-256 from the operation type, wallet ids and amount. `100` and `100.00` give the same hash.
+3. A stored row with the same hash returns the saved response; a different hash is a conflict.
+4. After a successful movement, the key, hash and response are saved in the same database transaction as the money.
+
+### Engineering decisions
+
+| Problem | Solution | Why |
+|---|---|---|
+| A duplicate arriving mid-processing cannot see the uncommitted key row | `pg_try_advisory_xact_lock` before looking up the key | It returns a conflict at once instead of waiting on the unique constraint |
+| A key stuck as "in progress" after a crash | The lock ends with the database transaction, and only completed keys are stored | Nothing needs manual cleanup |
+| Money moved but key not saved, or the reverse | Both are written in one transaction | They succeed or fail together |
+| One key reused for another operation | The operation type is part of the hash | A top-up key cannot be replayed as a withdrawal |
+| Keys of different users colliding | Keys are unique per user | Users cannot see or block each other's requests |
+
+A rejected request stores nothing, so retrying it runs it again and may give a different result.
+
+### Testing
+
+All pass.
+
+- `IdempotencyServiceTest` (6 unit tests): invalid keys, in progress, new key, replay, different payload.
+- API integration: replay moves money once, different body is 409, missing header is 400, a rejected request can be retried.
+- Concurrency: 8 simultaneous requests with one key create exactly one transaction.
+
+### Not done yet
+
+- Stored keys are never expired or cleaned up.
+
+### CV bullet candidates
+
+- Implemented idempotent money-movement APIs using request hashing, stored responses and PostgreSQL advisory locks, so retries and concurrent duplicates execute only once.
+
+Do not claim exactly-once delivery or distributed idempotency across services.
+
+## 6. Transaction limits (SRS 3.3, FR-12)
+
+Completed December 2026. Module: `modules/transaction`. Database: `V5`.
+
+### What it does
+
+Top-ups, withdrawals and sent transfers have a per-transaction limit and a daily limit. A user can see what is left for today.
+
+| Currency | Per transaction | Daily, per type |
+|---|---|---|
+| BDT | 25,000 | 50,000 |
+| USD | 250 | 500 |
+
+These are development placeholders, not regulatory figures.
+
+| Endpoint | Success | Errors |
+|---|---|---|
+| `GET /api/v1/limits` | 200 with limit, used and remaining per currency and type, and the reset time | 401 |
+
+Money movements over a limit fail with 422 `PER_TRANSACTION_LIMIT_EXCEEDED` or `DAILY_LIMIT_EXCEEDED`.
+
+### How it works
+
+- Values and time zone are configured under `app.limits` in `application.yml` and validated at startup.
+- Each type has its own daily total per currency. Received transfers do not count.
+- The day starts at midnight `Asia/Dhaka`.
+- Used amount is the sum of the user's completed transactions of that type and currency since midnight.
+- An amount exactly at a limit is allowed.
+- If a request has too little balance and is also over a limit, `INSUFFICIENT_FUNDS` is reported first.
+
+### Engineering decisions
+
+| Problem | Solution | Why |
+|---|---|---|
+| Two requests passing the daily limit together | The check runs after the user's wallet is locked and before the new transaction is saved | Requests for the same currency are checked one at a time |
+| Totalling a user's usage without crossing module boundaries | `V5` adds `transactions.initiated_by`, backfilled from the ledger (sender for transfers), with a matching index | One query inside the transaction module |
+| What users see differing from what is enforced | The check and `GET /limits` use the same usage method | One source of truth |
+| Changing limits without code changes | Configuration properties | A restart is enough |
+
+### Testing
+
+All pass.
+
+- `LimitServiceTest` (5 unit tests): boundaries, midnight in Dhaka, remaining never negative.
+- API integration: per-transaction and daily rejection with no money moved, usage shown by `GET /limits`.
+- Concurrency: 8 parallel top-ups of 10,000 BDT give exactly 5 successes.
+
+### Not done yet
+
+- Same limits for every user; no per-user or per-role limits.
+- No combined daily limit across types, and no weekly or monthly limits.
+- No admin endpoint to change limits.
+
+### CV bullet candidates
+
+- Added per-transaction and daily limits that stay correct under concurrent requests, with an API showing the remaining daily allowance.
+
+Do not claim fraud detection or regulatory compliance.
 
 ## Template for the next feature
 
