@@ -70,7 +70,8 @@ public class MoneyMovementService {
             throw new RecipientNotActiveException();
         }
 
-        Transaction transaction = record(TransactionType.TRANSFER, amount, transfer.movement(), "Wallet transfer");
+        Transaction transaction = record(command.userId(), TransactionType.TRANSFER, amount,
+                transfer.movement(), "Wallet transfer");
 
         TransactionResponse response = transactionMapper.toResponse(transaction);
         idempotencyService.store(command.userId(), command.idempotencyKey(), payload, response);
@@ -94,7 +95,7 @@ public class MoneyMovementService {
                 command.walletId(), command.userId(), amount,
                 topUp ? FundsDirection.IN : FundsDirection.OUT));
 
-        Transaction transaction = record(type, amount, movement,
+        Transaction transaction = record(command.userId(), type, amount, movement,
                 topUp ? "Top-up from simulated source" : "Withdrawal to simulated bank account");
 
         if (topUp) {
@@ -108,11 +109,11 @@ public class MoneyMovementService {
         return response;
     }
 
-    private Transaction record(TransactionType type, BigDecimal amount, FundsMovement movement,
-                               String description) {
+    private Transaction record(UUID initiatedBy, TransactionType type, BigDecimal amount,
+                               FundsMovement movement, String description) {
         String reference = "TXN-" + UUID.randomUUID().toString().replace("-", "");
-        Transaction transaction = transactionRepository.saveAndFlush(
-                Transaction.completed(type, amount, movement.currency(), reference, description));
+        Transaction transaction = transactionRepository.saveAndFlush(Transaction.completed(
+                initiatedBy, type, amount, movement.currency(), reference, description));
         ledgerService.record(new RecordEntriesCommand(
                 transaction.getId(), amount,
                 movement.debitWalletId(), movement.debitBalanceAfter(),

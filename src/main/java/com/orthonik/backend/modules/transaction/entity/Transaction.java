@@ -31,6 +31,9 @@ public class Transaction {
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
+    @Column(name = "initiated_by", nullable = false, updatable = false)
+    private UUID initiatedBy;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "type", nullable = false, updatable = false, length = 20)
     private TransactionType type;
@@ -60,9 +63,10 @@ public class Transaction {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
-    public static Transaction completed(TransactionType type, BigDecimal amount, String currency,
-                                        String reference, String description) {
+    public static Transaction completed(UUID initiatedBy, TransactionType type, BigDecimal amount,
+                                        String currency, String reference, String description) {
         Transaction transaction = new Transaction();
+        transaction.initiatedBy = initiatedBy;
         transaction.type = type;
         transaction.status = TransactionStatus.COMPLETED;
         transaction.amount = amount;
