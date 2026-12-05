@@ -4,6 +4,10 @@ spring:
   application:
     name: orthonik-backend
 
+  datasource:
+    hikari:
+      connection-init-sql: SET lock_timeout = '3s'
+
   jpa:
     hibernate:
       ddl-auto: validate
