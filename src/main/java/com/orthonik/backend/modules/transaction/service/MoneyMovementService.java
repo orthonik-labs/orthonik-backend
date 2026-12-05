@@ -33,6 +33,7 @@ public class MoneyMovementService {
     private final IdempotencyService idempotencyService;
     private final UserService userService;
     private final WalletMovementService walletMovementService;
+    private final LimitService limitService;
     private final LedgerService ledgerService;
     private final TransactionRepository transactionRepository;
     private final TransactionMapper transactionMapper;
@@ -111,6 +112,8 @@ public class MoneyMovementService {
 
     private Transaction record(UUID initiatedBy, TransactionType type, BigDecimal amount,
                                FundsMovement movement, String description) {
+        limitService.check(initiatedBy, type, movement.currency(), amount);
+
         String reference = "TXN-" + UUID.randomUUID().toString().replace("-", "");
         Transaction transaction = transactionRepository.saveAndFlush(Transaction.completed(
                 initiatedBy, type, amount, movement.currency(), reference, description));
