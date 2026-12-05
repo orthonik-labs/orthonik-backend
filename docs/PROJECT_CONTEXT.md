@@ -18,15 +18,24 @@ Base package: `com.orthonik.backend`. Planned later: Redis, RabbitMQ, Docker dep
 
 ## Current status (update after each work session)
 
-- Done: project setup; Flyway V1 (5 core tables) and V2 (`refresh_tokens`); `user` module; global exception handling; Testcontainers setup.
-- Done: `identity` JWT authentication (access token, principal converter, security wiring). Auth endpoints: register, login, refresh, logout.
+- Done: project setup, `user`, `identity` (JWT auth), global exception handling, Testcontainers.
+- Done: `wallet` module (SRS 3.2).
+- Done: money movement and idempotency (SRS 3.3, 3.4): top-up, withdrawal, transfer, ledger.
+  Unit, API integration and concurrency tests pass.
+- Done: daily and per-transaction limits, `GET /limits`.
+- Migrations: V1 to V5. V4 adds system wallets, V5 adds `transactions.initiated_by`.
+- Next: transaction history and statement export (SRS 3.5).
 - TO CONFIRM: whether SRS 3.1 (FR-1 to FR-4) is fully finished and tested.
-- Done: `wallet` module (SRS 3.2): create, list, get by id. Currencies are an enum (`BDT`, `USD`). Tests pass.
-- TO CONFIRM: that `V3` (currency `CHECK` constraints) was added, and the package of the `Currency` and `WalletStatus` enums.
-- Next: SRS 3.3 money movement together with 3.4 idempotency. Suggested slices: idempotency, ledger and top-up, withdrawal, transfer, limits.
-- Not built: top-up, withdraw, transfer, ledger logic, idempotency handling, limits, transaction history.
-- Open question: limit amounts for `BDT` and `USD`, and whether the daily limit is per type or combined.
-- Deferred: wallet freeze/close endpoints (admin work). "Frozen wallets cannot send" must be enforced in money movement.
+
+## Money rules
+
+- One system wallet per currency is the other side of top-ups and withdrawals; it may go negative.
+- Lock wallets only through `WalletMovementService` (Java UUID order). `lock_timeout` is 3s.
+- Frozen wallet: can receive, cannot send. Closed wallet: neither.
+- Frozen or closed users cannot move or receive money.
+- Rejected requests save nothing, so the same idempotency key can be retried.
+- Limits are per user, currency and type, reset at midnight Asia/Dhaka (`app.limits`).
+- Mock payment adapters run inside the DB transaction; real providers need a pending state.
 
 ## Shared code reference
 
