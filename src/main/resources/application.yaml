@@ -7,6 +7,9 @@ spring:
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
+    hikari:
+      # Give up on a lock after 3 seconds instead of waiting forever.
+      connection-init-sql: SET lock_timeout = '4s'
 
   jpa:
     hibernate:
