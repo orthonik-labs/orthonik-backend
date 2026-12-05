@@ -24,6 +24,9 @@ public interface WalletRepository extends JpaRepository<Wallet, UUID> {
     @Query("select w.currency from Wallet w where w.id = :id and w.userId = :userId")
     Optional<WalletCurrency> findCurrencyByIdAndUserId(@Param("id") UUID id, @Param("userId") UUID userId);
 
+    @Query("select w.currency from Wallet w where w.id = :id and w.type = :type")
+    Optional<WalletCurrency> findCurrencyByIdAndType(@Param("id") UUID id, @Param("type") WalletType type);
+
     @Query("select w.id from Wallet w where w.type = :type and w.currency = :currency")
     Optional<UUID> findIdByTypeAndCurrency(@Param("type") WalletType type,
                                            @Param("currency") WalletCurrency currency);
