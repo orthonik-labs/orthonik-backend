@@ -32,8 +32,14 @@ public class Wallet {
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
-    @Column(name = "user_id", nullable = false, updatable = false)
+    /** Null only for system wallets. */
+    @Column(name = "user_id", updatable = false)
     private UUID userId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "type", nullable = false, updatable = false, length = 10)
+    @Builder.Default
+    private WalletType type = WalletType.USER;
 
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.CHAR)
@@ -60,10 +66,11 @@ public class Wallet {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
-    /** A new wallet is always ACTIVE with a zero balance. */
+    /** A new user wallet is always ACTIVE with a zero balance. */
     public static Wallet open(UUID userId, WalletCurrency currency) {
         Wallet wallet = new Wallet();
         wallet.userId = userId;
+        wallet.type = WalletType.USER;
         wallet.currency = currency;
         wallet.balance = BigDecimal.ZERO.setScale(4);
         wallet.status = WalletStatus.ACTIVE;
