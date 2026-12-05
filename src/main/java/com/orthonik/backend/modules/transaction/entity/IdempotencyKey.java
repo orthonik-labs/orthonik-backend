@@ -54,10 +54,16 @@ public class IdempotencyKey {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
-    public void complete(int responseStatus, String responseBody) {
-        this.responseStatus = responseStatus;
-        this.responseBody = responseBody;
-        this.status = IdempotencyStatus.COMPLETED;
+    public static IdempotencyKey completed(UUID userId, String idempotencyKey, String requestHash,
+                                           int responseStatus, String responseBody) {
+        IdempotencyKey key = new IdempotencyKey();
+        key.userId = userId;
+        key.idempotencyKey = idempotencyKey;
+        key.requestHash = requestHash;
+        key.responseStatus = responseStatus;
+        key.responseBody = responseBody;
+        key.status = IdempotencyStatus.COMPLETED;
+        return key;
     }
 
     @Override
