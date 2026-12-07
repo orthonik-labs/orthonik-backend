@@ -89,6 +89,10 @@ class MoneyMovementConcurrencyTest {
         assertThat(responses).filteredOn(r -> r.getStatus() == 422).hasSize(5);
         assertThat(data.balance(walletA)).isEqualByComparingTo("10");
         data.assertLedgerConsistent();
+
+        // The funding top-up plus the 3 withdrawals that succeeded. The 5 rejected ones left nothing.
+        assertThat(data.participantCount()).isEqualTo(4);
+        data.assertParticipantsConsistent();
     }
 
     @Test
@@ -108,6 +112,10 @@ class MoneyMovementConcurrencyTest {
         assertThat(data.balance(walletA)).isEqualByComparingTo("1000");
         assertThat(data.balance(walletB)).isEqualByComparingTo("1000");
         data.assertLedgerConsistent();
+
+        // 2 funding top-ups plus 20 transfers with one row per side.
+        assertThat(data.participantCount()).isEqualTo(42);
+        data.assertParticipantsConsistent();
     }
 
     @Test
@@ -125,6 +133,9 @@ class MoneyMovementConcurrencyTest {
         assertThat(data.transactionCount()).isEqualTo(1);
         assertThat(data.balance(walletA)).isEqualByComparingTo("100");
         data.assertLedgerConsistent();
+
+        assertThat(data.participantCount()).isEqualTo(1);
+        data.assertParticipantsConsistent();
     }
 
     @Test
@@ -140,6 +151,9 @@ class MoneyMovementConcurrencyTest {
         assertThat(responses).filteredOn(r -> r.getStatus() == 422).hasSize(3);
         assertThat(data.balance(walletA)).isEqualByComparingTo("50000");
         data.assertLedgerConsistent();
+
+        assertThat(data.participantCount()).isEqualTo(5);
+        data.assertParticipantsConsistent();
     }
 
     @Test
@@ -159,6 +173,10 @@ class MoneyMovementConcurrencyTest {
 
         assertThat(topUp.call().getStatus()).isEqualTo(201);
         assertThat(data.balance(walletA)).isEqualByComparingTo("10");
+
+        // The blocked attempt wrote nothing, so only the retry left a history row.
+        assertThat(data.participantCount()).isEqualTo(1);
+        data.assertParticipantsConsistent();
     }
 
     private void fund(String token, UUID walletId, String amount) throws Exception {
