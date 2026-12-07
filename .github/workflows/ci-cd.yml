@@ -77,6 +77,18 @@ jobs:
             ${{ env.REGISTRY }}/${{ github.repository }}:latest
             ${{ env.REGISTRY }}/${{ github.repository }}:${{ github.sha }}
 
-  # Add a deploy job here once you pick a host. It will pull the image above
-  # and run it with DB_HOST, DB_PORT, DB_NAME, DB_USERNAME, DB_PASSWORD and
-  # your JWT secret supplied as environment variables.
+  deploy:
+    name: Deploy to Render
+    needs: docker
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      # Render does not redeploy an image-backed service when a new image is
+      # pushed, so we call its deploy hook and point it at this exact commit's image.
+      - name: Trigger Render deploy
+        env:
+          DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          IMAGE: ${{ env.REGISTRY }}/${{ github.repository }}:${{ github.sha }}
+        run: |
+          curl --fail -sS -G "$DEPLOY_HOOK" --data-urlencode "imgURL=$IMAGE"
