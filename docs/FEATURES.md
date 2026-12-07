@@ -413,6 +413,102 @@ All pass.
 
 Do not claim fraud detection or regulatory compliance.
 
+## 7. Transaction history and statements (SRS 3.5, FR-17 and FR-18)
+
+Completed December 2026. Module: `modules/transaction`, with one new method in `modules/user`. Database: `V6` (`transaction_participants`) and `V7` (wallet and balance on each row).
+
+### What it does
+
+A signed-in user can list their own transactions with filters, and download a statement for one currency as CSV or PDF. For a transfer, the sender and the recipient both see it, and each sees who the other person was.
+
+| Endpoint | Success | Errors |
+|---|---|---|
+| `GET /api/v1/transactions` | 200, paginated, newest first | 400 `VALIDATION_FAILED`, 400 `MALFORMED_REQUEST`, 401 |
+| `GET /api/v1/statements` | 200, a CSV or PDF file | 400 `BAD_REQUEST` (missing parameter), 400 `VALIDATION_FAILED`, 400 `MALFORMED_REQUEST`, 401, 422 `STATEMENT_TOO_LARGE` |
+
+History filters (all optional): `from` and `to` (plain dates, Asia/Dhaka, both inclusive), `type`, `status`, `currency`. Each item shows type, status, amount, currency, reference, description, direction from the user's side (`DEBIT` or `CREDIT`), the counterparty's full name and full email, and the time. The counterparty is `null` for top-ups and withdrawals, because the other side is the system.
+
+Statement parameters (all required): `from`, `to`, `currency`, `format` (`csv` or `pdf`). A statement lists every transaction of that currency in the period, oldest first, with the running balance. The period can be at most 366 days.
+
+### How it works
+
+Writing the history rows (inside the money movement, section 4):
+1. In the same database transaction as the transaction and its ledger entries, one row per user is saved in `transaction_participants`.
+2. A top-up writes one `CREDIT` row and a withdrawal one `DEBIT` row, both with no counterparty. A transfer writes two rows, each pointing to the other user.
+3. Each row carries the user's own wallet id and the balance after the movement, copied from the movement result, and the transaction's creation time.
+
+History:
+1. The user id comes from the token. The request is checked: `from` not after `to`, currency is 3 letters. The page size is capped at 100 and any `sort` is ignored.
+2. The Dhaka dates become UTC instants: `from` is the start of that day, and the upper bound is the start of the day after `to`.
+3. One count query and one page query read `transaction_participants` joined to `transactions`, with only the filters that were given, newest first.
+4. The counterparties on the page are fetched with one batch call to the user service (at most 100 users).
+5. The page is returned as DTOs.
+
+Statement:
+1. Everything is validated before the first byte is written, so a bad request still gets a normal JSON error.
+2. The upper bound is the earlier of the end of the `to` day and the moment of the request.
+3. The rows in the period are counted. A PDF over 5,000 rows is rejected with 422.
+4. Opening balance is the balance after the user's last line before the period (zero if there is none). Closing balance is the balance after the last line in the period, or the opening balance if there are none.
+5. The headers are set, and the lines are read in batches of 1,000 and written straight to the response, as CSV or as a PDF table.
+
+### Engineering decisions
+
+| Problem | Solution | Why |
+|---|---|---|
+| "My transactions" needs ledger, wallet and user data, but pages must be exact and fast, and modules must stay separate | `transaction_participants`: one row per user per transaction, owned by the transaction module, written in the same database transaction as the money | One indexed query on tables the module owns gives exact pages and counts. Joining three modules' tables, or stitching three service calls, cannot page efficiently |
+| The project may become microservices | History and statements never read ledger or wallet tables. Names and emails come from `UserService.findSummariesByIds` | The user call becomes an API call later. The participants table is already the history read model |
+| History data drifting from the ledger | Rows are written once and never updated, in the same database transaction, and tests check each row against its ledger entry | A rolled-back movement leaves no rows, and the ledger stays the source of truth |
+| Status changing after the fact | `status` is not copied into the participants table. Names and emails are not copied either | Nothing goes stale, and no personal data is duplicated |
+| Recipients not knowing who paid them | Each side of a transfer stores the other user as the counterparty. The response shows full name and full email | A product decision: the recipient must know the sender. The cost is that anyone who sends money learns the sender's email |
+| Day boundaries differing between users and the server | Plain dates are read as Asia/Dhaka days, converted to UTC instants with an exclusive upper bound | A transfer at 00:30 on 1 February in Dhaka belongs to 1 February, although it is still 31 January in UTC. Tests cover this boundary |
+| Optional filters failing on PostgreSQL (null parameters have no type) | The history query adds a condition only when the filter is given, through an `EntityManager` repository | No null parameter is ever bound. This is a documented exception to "repositories are Spring Data only" |
+| A statement needs a running balance, but balances live in the ledger | `V7` adds the wallet id and balance after to each participant row, copied from the movement result at write time | No extra query when writing, and none across modules when reading. `V6` was already pushed, so this is a new migration: add nullable, backfill from the ledger, then `NOT NULL` |
+| A balance trail with gaps | A statement has no type or status filters, `currency` is required, and it never reads past the moment of the request | Filters would hide lines and break the running balance. Header figures and rows describe the same set of lines |
+| Large exports using too much memory | Rows are read in batches of 1,000 with keyset paging on `(created_at, id)`, behind an iterator. CSV has no row limit | Memory stays flat, and keyset paging stays fast on deep pages |
+| PDFs cannot be streamed the same way | The PDF table is built in memory, so a PDF is capped at 5,000 rows (422 `STATEMENT_TOO_LARGE`) | A guard against memory use. Users with more rows use CSV or a shorter period. The cap is my own safeguard, not a requirement |
+| Errors after the file starts | Validation and counting happen before the first byte. The file is written directly to the response, not through an async streaming response | Errors still come back as JSON. Writing directly avoids an async dispatch through the stateless security chain |
+| Spreadsheet formula injection through names and descriptions | A text cell starting with `=`, `+`, `-`, `@`, tab or CR gets a leading `'`. Cells with commas, quotes or line breaks are quoted. The file starts with a UTF-8 byte order mark | A user could set their name to a formula that runs when someone else opens a statement. The byte order mark makes Excel show non-Latin names correctly |
+| Bad query parameters returning 500 | A handler for `MethodArgumentTypeMismatchException` returns 400 `MALFORMED_REQUEST` | Found while writing this feature: the catch-all handler turned a bad date, an unknown enum value or a bad UUID into `INTERNAL_ERROR` |
+| One format to start with, more later | `StatementWriter` per format (CSV, PDF) behind one service | A new format is a new class and an enum value |
+
+### Testing
+
+Unit tests use Mockito. API integration tests run the full HTTP and security layers against real PostgreSQL through Testcontainers. All dates are in 2025, so no test depends on today's date. (TO CONFIRM: full `./mvnw clean verify` result after the `MoneyTestData` cleanup fix.)
+
+- History service (8 unit tests): Dhaka dates to UTC bounds, missing dates, `from` after `to`, currency rules, page cap and ignored sort, counterparty on transfers and none on top-ups.
+- History API (11 tests): the sender sees the recipient and the recipient sees the sender (full email), no counterparty on top-ups, newest first, each filter, the Dhaka day boundary, other users' rows never shown, paging, size cap, bad filters, no token.
+- Statement service (8 unit tests): date conversion, opening and closing balance, never reading past now, the 366-day edge, bad format and currency, PDF row cap but no CSV cap.
+- Statement line iterator (3 unit tests): batches and cursor, one lookup per counterparty, empty statement.
+- CSV writer (6 tests): header and byte order mark, rows, empty counterparty cells, formula prefixes, quoting.
+- PDF writer (3 tests): valid PDF when empty, no failure on Bengali names or control characters, multi-page output.
+- Statement API (7 tests): opening and closing balance from the copied ledger data across periods and currencies, CSV rows oldest first with the running balance, PDF download, another user gets only the header, formula neutralised in a counterparty name, bad requests as JSON, no token.
+- User summaries (2 unit tests).
+- Money tests (sections 4 to 6): every movement is checked for the right history rows (count, wallet, balance after, counterparty), and rejected, rolled-back and replayed requests must leave none. A consistency check compares every participant row with its ledger entry. This includes the concurrency tests.
+- Checked by hand in Postman: history with filters and a CSV statement (TO CONFIRM: PDF).
+
+### Not done yet
+
+- `GET /transactions/{id}` is not built, but money movements return a `Location` header that points to it.
+- `FEE` and `REFUND` transactions have no ledger or history shape.
+- PDF statements use the built-in Helvetica font, so Bengali and other non-Latin characters print as `?`. They need an embedded font. PDFs have no page numbers or footer.
+- PDF statements are capped at 5,000 rows. There is no background job for very large exports.
+- `V6` did not backfill old transactions. Anything created before it has no history rows, which is fine for a database that was reset.
+- A statement is per currency, not per wallet. A currency the user has no wallet in returns an empty statement with zero balances.
+- History is always newest first. There is no search by reference, amount or counterparty.
+- Counterparty names are looked up live, so a statement shows a user's current name, not the name at the time.
+- The check that history rows match the ledger runs in tests only. There is no scheduled reconciliation.
+- The Asia/Dhaka zone is hard-coded in two services, separate from `app.limits`.
+- No export audit log and no rate limit on downloads.
+
+### CV bullet candidates
+
+- Built paginated transaction history and CSV and PDF statements with a running balance, using a read model written in the same database transaction as each money movement, so queries stay indexed and exact without joining across modules.
+- Streamed large CSV exports in batches with keyset pagination, and protected downloads against spreadsheet formula injection from user-controlled names.
+- Kept module boundaries strict, with no cross-module table reads, so history can move into its own service later.
+- Tested history and statements against real PostgreSQL with Testcontainers, including time-zone day boundaries and a check that every history row matches its ledger entry under concurrent transfers.
+
+Do not claim: background or queued report generation, streaming PDF, search or analytics, bank-grade or regulated statements, or support for non-Latin scripts in PDFs.
+
 ## Template for the next feature
 
 ### N. Name (SRS x.y)
