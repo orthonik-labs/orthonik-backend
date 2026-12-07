@@ -5,11 +5,14 @@ import com.orthonik.backend.modules.ledger.service.LedgerService;
 import com.orthonik.backend.modules.transaction.dto.CreateMovementCommand;
 import com.orthonik.backend.modules.transaction.dto.CreateTransferCommand;
 import com.orthonik.backend.modules.transaction.dto.TransactionResponse;
+import com.orthonik.backend.modules.transaction.entity.ParticipantDirection;
 import com.orthonik.backend.modules.transaction.entity.Transaction;
+import com.orthonik.backend.modules.transaction.entity.TransactionParticipant;
 import com.orthonik.backend.modules.transaction.entity.TransactionType;
 import com.orthonik.backend.modules.transaction.exception.RecipientNotActiveException;
 import com.orthonik.backend.modules.transaction.exception.UserNotActiveException;
 import com.orthonik.backend.modules.transaction.mapper.TransactionMapper;
+import com.orthonik.backend.modules.transaction.repository.TransactionParticipantRepository;
 import com.orthonik.backend.modules.transaction.repository.TransactionRepository;
 import com.orthonik.backend.modules.user.service.UserService;
 import com.orthonik.backend.modules.wallet.dto.FundsDirection;
@@ -23,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -36,6 +40,7 @@ public class MoneyMovementService {
     private final LimitService limitService;
     private final LedgerService ledgerService;
     private final TransactionRepository transactionRepository;
+    private final TransactionParticipantRepository participantRepository;
     private final TransactionMapper transactionMapper;
     private final PaymentSource paymentSource;
     private final BankPayout bankPayout;
@@ -71,8 +76,18 @@ public class MoneyMovementService {
             throw new RecipientNotActiveException();
         }
 
+        FundsMovement movement = transfer.movement();
         Transaction transaction = record(command.userId(), TransactionType.TRANSFER, amount,
-                transfer.movement(), "Wallet transfer");
+                movement, "Wallet transfer");
+
+        // The sender sees the recipient, and the recipient sees the sender.
+        participantRepository.saveAll(List.of(
+                TransactionParticipant.of(transaction.getId(), command.userId(), movement.debitWalletId(),
+                        ParticipantDirection.DEBIT, transfer.recipientUserId(),
+                        movement.debitBalanceAfter(), transaction.getCreatedAt()),
+                TransactionParticipant.of(transaction.getId(), transfer.recipientUserId(), movement.creditWalletId(),
+                        ParticipantDirection.CREDIT, command.userId(),
+                        movement.creditBalanceAfter(), transaction.getCreatedAt())));
 
         TransactionResponse response = transactionMapper.toResponse(transaction);
         idempotencyService.store(command.userId(), command.idempotencyKey(), payload, response);
@@ -98,6 +113,14 @@ public class MoneyMovementService {
 
         Transaction transaction = record(command.userId(), type, amount, movement,
                 topUp ? "Top-up from simulated source" : "Withdrawal to simulated bank account");
+
+        // The other side is the system wallet, so there is no counterparty user.
+        participantRepository.save(TransactionParticipant.of(transaction.getId(), command.userId(),
+                topUp ? movement.creditWalletId() : movement.debitWalletId(),
+                topUp ? ParticipantDirection.CREDIT : ParticipantDirection.DEBIT,
+                null,
+                topUp ? movement.creditBalanceAfter() : movement.debitBalanceAfter(),
+                transaction.getCreatedAt()));
 
         if (topUp) {
             paymentSource.collect(transaction.getReference(), amount, movement.currency());

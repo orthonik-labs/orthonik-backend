@@ -3,6 +3,7 @@ package com.orthonik.backend.modules.user.service;
 import com.orthonik.backend.modules.user.dto.CreateUserCommand;
 import com.orthonik.backend.modules.user.dto.UserCredentials;
 import com.orthonik.backend.modules.user.dto.UserResponse;
+import com.orthonik.backend.modules.user.dto.UserSummary;
 import com.orthonik.backend.modules.user.entity.User;
 import com.orthonik.backend.modules.user.exception.EmailAlreadyExistsException;
 import com.orthonik.backend.modules.user.exception.UserNotFoundException;
@@ -13,6 +14,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
@@ -62,6 +65,17 @@ public class UserService {
         return userRepository.findByEmail(normalizeEmail(email))
                 .map(userMapper::toResponse)
                 .orElseThrow(UserNotFoundException::new);
+    }
+
+    /** Batch lookup. Unknown ids are skipped. */
+    @Transactional(readOnly = true)
+    public List<UserSummary> findSummariesByIds(Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return userRepository.findAllById(ids).stream()
+                .map(user -> new UserSummary(user.getId(), user.getFullName(), user.getEmail()))
+                .toList();
     }
 
     @Transactional(readOnly = true)

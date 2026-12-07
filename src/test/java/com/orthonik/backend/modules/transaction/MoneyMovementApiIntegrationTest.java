@@ -17,6 +17,8 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
+import java.math.BigDecimal;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -80,6 +82,14 @@ class MoneyMovementApiIntegrationTest {
         assertThat(data.balance(senderWallet)).isEqualByComparingTo("100");
         assertThat(data.systemBalance("BDT")).isEqualByComparingTo("-100");
         data.assertLedgerConsistent();
+
+        // One history row for the user, with no counterparty because the other side is the system wallet.
+        assertThat(data.participantCount()).isEqualTo(1);
+        Map<String, Object> row = data.participant(senderId, "CREDIT");
+        assertThat(row.get("wallet_id")).isEqualTo(senderWallet);
+        assertThat((BigDecimal) row.get("balance_after")).isEqualByComparingTo("100");
+        assertThat(row.get("counterparty_user_id")).isNull();
+        data.assertParticipantsConsistent();
     }
 
     @Test
@@ -90,6 +100,14 @@ class MoneyMovementApiIntegrationTest {
 
         assertThat(data.balance(senderWallet)).isEqualByComparingTo("60");
         data.assertLedgerConsistent();
+
+        // The top-up row and the withdrawal row.
+        assertThat(data.participantCount()).isEqualTo(2);
+        Map<String, Object> row = data.participant(senderId, "DEBIT");
+        assertThat(row.get("wallet_id")).isEqualTo(senderWallet);
+        assertThat((BigDecimal) row.get("balance_after")).isEqualByComparingTo("60");
+        assertThat(row.get("counterparty_user_id")).isNull();
+        data.assertParticipantsConsistent();
     }
 
     @Test
@@ -98,6 +116,7 @@ class MoneyMovementApiIntegrationTest {
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.code").value("INSUFFICIENT_FUNDS"));
         assertThat(data.transactionCount()).isZero();
+        assertThat(data.participantCount()).isZero();
 
         fund("100");
         withdraw("key-1", senderWallet, "40").andExpect(status().isCreated());
@@ -117,6 +136,18 @@ class MoneyMovementApiIntegrationTest {
                 "SELECT initiated_by FROM transactions WHERE type = 'TRANSFER'", UUID.class))
                 .isEqualTo(senderId);
         data.assertLedgerConsistent();
+
+        // The top-up row plus one row per side of the transfer.
+        assertThat(data.participantCount()).isEqualTo(3);
+        Map<String, Object> sent = data.participant(senderId, "DEBIT");
+        assertThat(sent.get("wallet_id")).isEqualTo(senderWallet);
+        assertThat((BigDecimal) sent.get("balance_after")).isEqualByComparingTo("70");
+        assertThat(sent.get("counterparty_user_id")).isEqualTo(recipientId);
+        Map<String, Object> received = data.participant(recipientId, "CREDIT");
+        assertThat(received.get("wallet_id")).isEqualTo(recipientWallet);
+        assertThat((BigDecimal) received.get("balance_after")).isEqualByComparingTo("30");
+        assertThat(received.get("counterparty_user_id")).isEqualTo(senderId);
+        data.assertParticipantsConsistent();
     }
 
     @Test
@@ -141,6 +172,9 @@ class MoneyMovementApiIntegrationTest {
         assertThat(data.balance(senderWallet)).isEqualByComparingTo("100");
         assertThat(data.balance(recipientWallet)).isEqualByComparingTo("0");
         data.assertLedgerConsistent();
+
+        // Only the funding top-up is left. The rolled-back transfer wrote no history rows.
+        assertThat(data.participantCount()).isEqualTo(1);
     }
 
     @Test
@@ -182,6 +216,7 @@ class MoneyMovementApiIntegrationTest {
 
         assertThat(data.balance(senderWallet)).isEqualByComparingTo("100");
         assertThat(data.transactionCount()).isEqualTo(1);
+        assertThat(data.participantCount()).isEqualTo(1);
     }
 
     @Test
