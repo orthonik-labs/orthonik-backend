@@ -14,7 +14,7 @@ com.orthonik.backend
 │   ├── identity/    auth, JWT, refresh tokens; security/ holds UserDetailsImpl, JwtService, JwtPrincipalConverter
 │   ├── user/        done: entity, repository, service, dto, mapper, exception
 │   ├── wallet/      done: create, list, get; balance changes not built
-│   ├── transaction/ top-up, withdraw, transfer, idempotency
+│   ├── transaction/ top-up, withdraw, transfer, idempotency, limits, history, statements (participants read model)
 │   ├── ledger/      append-only ledger entries
 │   └── notification/ (later)
 └── infrastructure/
@@ -33,6 +33,7 @@ Inside a module, create only what is needed: `controller`, `service`, `repositor
 - `common` stays small and never imports from `modules`. No business logic there. `SecurityConfig` gets the JWT converter through Spring's `Converter` interface, never by importing `identity`.
 - Do not add modules, layers, or abstractions without a clear need. No microservices.
 - Use application events only where async decoupling really helps (for example webhooks, notifications).
+- transaction owns transaction_participants, a read model of who took part in each transaction. History and statements read it, and get counterparties through UserService. Read-only queries with optional filters may use an EntityManager repository (TransactionHistoryRepository).
 
 ## Errors
 
