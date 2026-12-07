@@ -42,3 +42,6 @@ app:
       USD:
         per-transaction: 250
         daily: 500
+
+server:
+  port: ${PORT:8080}
