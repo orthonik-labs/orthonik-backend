@@ -76,15 +76,18 @@ public class MoneyMovementService {
             throw new RecipientNotActiveException();
         }
 
+        FundsMovement movement = transfer.movement();
         Transaction transaction = record(command.userId(), TransactionType.TRANSFER, amount,
-                transfer.movement(), "Wallet transfer");
+                movement, "Wallet transfer");
 
         // The sender sees the recipient, and the recipient sees the sender.
         participantRepository.saveAll(List.of(
-                TransactionParticipant.of(transaction.getId(), command.userId(), ParticipantDirection.DEBIT,
-                        transfer.recipientUserId(), transaction.getCreatedAt()),
-                TransactionParticipant.of(transaction.getId(), transfer.recipientUserId(), ParticipantDirection.CREDIT,
-                        command.userId(), transaction.getCreatedAt())));
+                TransactionParticipant.of(transaction.getId(), command.userId(), movement.debitWalletId(),
+                        ParticipantDirection.DEBIT, transfer.recipientUserId(),
+                        movement.debitBalanceAfter(), transaction.getCreatedAt()),
+                TransactionParticipant.of(transaction.getId(), transfer.recipientUserId(), movement.creditWalletId(),
+                        ParticipantDirection.CREDIT, command.userId(),
+                        movement.creditBalanceAfter(), transaction.getCreatedAt())));
 
         TransactionResponse response = transactionMapper.toResponse(transaction);
         idempotencyService.store(command.userId(), command.idempotencyKey(), payload, response);
@@ -113,8 +116,11 @@ public class MoneyMovementService {
 
         // The other side is the system wallet, so there is no counterparty user.
         participantRepository.save(TransactionParticipant.of(transaction.getId(), command.userId(),
+                topUp ? movement.creditWalletId() : movement.debitWalletId(),
                 topUp ? ParticipantDirection.CREDIT : ParticipantDirection.DEBIT,
-                null, transaction.getCreatedAt()));
+                null,
+                topUp ? movement.creditBalanceAfter() : movement.debitBalanceAfter(),
+                transaction.getCreatedAt()));
 
         if (topUp) {
             paymentSource.collect(transaction.getReference(), amount, movement.currency());

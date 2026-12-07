@@ -13,6 +13,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.Immutable;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -35,6 +36,10 @@ public class TransactionParticipant {
     @Column(name = "user_id", nullable = false, updatable = false)
     private UUID userId;
 
+    // The user's own wallet touched by this transaction.
+    @Column(name = "wallet_id", nullable = false, updatable = false)
+    private UUID walletId;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "direction", nullable = false, updatable = false, length = 6)
     private ParticipantDirection direction;
@@ -42,17 +47,24 @@ public class TransactionParticipant {
     @Column(name = "counterparty_user_id", updatable = false)
     private UUID counterpartyUserId;
 
+    // Copy of the ledger's balance after this movement. The ledger stays the source of truth.
+    @Column(name = "balance_after", nullable = false, updatable = false, precision = 19, scale = 4)
+    private BigDecimal balanceAfter;
+
     // Copied from the transaction's createdAt, so history order matches the transaction.
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
-    public static TransactionParticipant of(UUID transactionId, UUID userId, ParticipantDirection direction,
-                                            UUID counterpartyUserId, Instant createdAt) {
+    public static TransactionParticipant of(UUID transactionId, UUID userId, UUID walletId,
+                                            ParticipantDirection direction, UUID counterpartyUserId,
+                                            BigDecimal balanceAfter, Instant createdAt) {
         TransactionParticipant participant = new TransactionParticipant();
         participant.transactionId = transactionId;
         participant.userId = userId;
+        participant.walletId = walletId;
         participant.direction = direction;
         participant.counterpartyUserId = counterpartyUserId;
+        participant.balanceAfter = balanceAfter;
         participant.createdAt = createdAt;
         return participant;
     }
