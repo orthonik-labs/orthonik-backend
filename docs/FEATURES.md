@@ -509,6 +509,79 @@ Unit tests use Mockito. API integration tests run the full HTTP and security lay
 
 Do not claim: background or queued report generation, streaming PDF, search or analytics, bank-grade or regulated statements, or support for non-Latin scripts in PDFs.
 
+## 8. Load and correctness testing with k6 (non-functional, no SRS section)
+
+Completed December 2026. Tool: k6. Script: `loadtest/orthonik-loadtest.js` (TO CONFIRM: committed to the repo, with the run outputs). It is not part of `./mvnw verify`. It is run by hand against a running application and a real PostgreSQL.
+
+### What it does
+
+It drives the real HTTP API with many concurrent virtual users (VUs) and checks that money stays correct while the load rises. It has four parts.
+
+| Part | Load | What must hold |
+|---|---|---|
+| Spread | 50 users send 1 BDT transfers to each other. 100 or 200 VUs, 60 seconds, no pauses | No 5xx, transfer p95 under 500 ms, p99 under 1,000 ms |
+| Hot wallet | 100 transfers of 100 BDT from 20 VUs, all spending one wallet that holds 1,000 BDT | At most 10 succeed (exactly 10 is expected). The rest are rejected |
+| Idempotency | 50 batches of 8 parallel requests, each batch with one `Idempotency-Key` | Exactly one transaction per key |
+| Money check | After the run, the script reads every test wallet through `GET /wallets` | The total equals the amount funded, and no balance is negative |
+
+### How it works
+
+1. `setup()` registers 50 spread users, one hot user and one sink user, logs each in, opens a BDT wallet and tops it up (10,000 BDT each, 1,000 for the hot user, nothing for the sink). Emails are unique per run, so every run starts with fresh users and fresh daily limits.
+2. The three scenarios run one after another: spread first, then the hot wallet, then idempotency. The hot wallet test is not run under the spread load.
+3. Every request carries its own `Idempotency-Key`, except the idempotency batches, which share one.
+4. Thresholds fail the run on any server error, on p95 or p99 over the limits, on more than 10 hot-wallet successes, on any idempotency violation, and on more than 1% unexpected HTTP failures.
+5. `teardown()` adds up every test wallet and prints PASS or FAIL.
+
+Run: set `MODE` (`smoke` for a tiny check, `full` for the real test) and `SPREAD_VUS` at the top of the script, then `k6 run loadtest/orthonik-loadtest.js`.
+
+### Results
+
+Local run: the application, PostgreSQL and k6 all ran on one developer laptop (TO CONFIRM: CPU, RAM, connection pool size). The numbers are for comparing runs, not for capacity planning.
+
+| Run | Users | VUs | Transfers committed | Transfers per second (load window) | p95 | p99 | Max |
+|---|---|---|---|---|---|---|---|
+| Ramp, 110 s | 20 | 10 to 40, with a 0 to 100 ms pause | 37,945 | not measured | 18.62 ms | 27.68 ms | 82.5 ms |
+| Fixed, 60 s | 50 | 100, no pause | 70,221 | about 1,170 | 162.18 ms | 180.51 ms | 425.01 ms |
+| Fixed, 60 s | 50 | 200, no pause | 67,952 | about 1,130 | 338.26 ms | 368.88 ms | 773.13 ms |
+
+In all three runs: 0 server errors, 0 unexpected HTTP failures, the money check passed (201,000 BDT with 20 users, 501,000 BDT with 50 users, no negative balance), exactly 10 hot-wallet successes, 0 idempotency violations, and 90 rejected requests (the 90 hot-wallet attempts that could not be afforded).
+
+Going from 100 to 200 VUs did not raise throughput, and latency about doubled. The service slowed down without errors or wrong balances. The cause of the limit was not investigated.
+
+### Engineering decisions
+
+| Problem | Solution | Why |
+|---|---|---|
+| k6 counts 4xx responses as failures, but rejections are expected under load | `expectedStatuses` allows 2xx, 409 and 422. Only other statuses count as failures | `http_req_failed` then means a real problem |
+| Logging in on every iteration measures BCrypt, not the wallet code | Login once per user in `setup()` and reuse the token | The access token lives 15 minutes, and each run is shorter |
+| The first version of the script sent about 5% of its transfers from a wallet to itself | The users are now compared by wallet id, not by object | k6 does not keep object identity for data from `setup()`. The API rejected every one of them with 422 `SAME_WALLET_TRANSFER`, which is how the script bug was found |
+| k6's summary rate is averaged over the whole run, including setup and idle time | Throughput is committed transfers divided by the 60-second load window | The summary figure understated the real rate |
+| Daily and per-transaction limits would block a load test | Each run uses new users, and each user sends about 1,400 BDT in total | Far below the 50,000 BDT daily limit, so no limit rejections |
+| Speed numbers mean little if money is wrong | Correctness checks fail the run, and the money check reads every wallet after the load | A fast service that loses money is a failure |
+
+### Testing
+
+- Smoke mode (1 VU, 18 iterations) passed before each full run.
+- Three full runs passed all thresholds (table above).
+- The correctness checks (exactly 10 hot-wallet successes, one transaction per key, unchanged total) passed in every run.
+
+### Not done yet
+
+- The machine specification and database connection pool size are not recorded. The application, database and k6 share one machine.
+- The reason throughput stops growing between 100 and 200 VUs is not investigated.
+- No load test for top-ups or withdrawals. Section 4 notes that all of them in one currency wait on the same system wallet row, so they would be slower.
+- The `conflicts_409` counter mixes the deliberate duplicates of the idempotency test with any lock timeouts, so it cannot yet show lock contention on its own.
+- The money check sums balances through the API. No SQL check compares balances with the ledger after a run.
+- No 50-VU run, no soak test (a long constant load) and no spike test.
+- The test users are never deleted.
+- The script is not run in CI.
+
+### CV bullet candidates
+
+- Load-tested the transfer API with k6 on a local setup (up to 200 concurrent users, about 68,000 transfers in 60 s, about 1,100 transfers/s, p95 338 ms): zero server errors, exactly 10 of 100 racing requests succeeded against a wallet funded for 10, and wallet totals reconciled after every run.
+
+Do not claim: production or cloud capacity, horizontal scaling, results on real infrastructure, or any cause for the throughput limit.
+
 ## Template for the next feature
 
 ### N. Name (SRS x.y)
